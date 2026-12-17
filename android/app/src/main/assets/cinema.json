@@ -1,0 +1,30 @@
+{
+  "name": "Blender Foundation · CC BY",
+  "pages": [
+    {
+      "title": "Открытое кино",
+      "items": [
+        {
+          "title": "Sintel",
+          "image": "https://webtorrent.io/torrents/Sintel/poster.jpg",
+          "action": "video:https://webtorrent.io/torrents/Sintel/Sintel.mp4"
+        },
+        {
+          "title": "Big Buck Bunny",
+          "image": "https://webtorrent.io/torrents/Big%20Buck%20Bunny/poster.jpg",
+          "action": "video:https://webtorrent.io/torrents/Big%20Buck%20Bunny/Big%20Buck%20Bunny.mp4"
+        },
+        {
+          "title": "Tears of Steel",
+          "image": "https://webtorrent.io/torrents/Tears%20of%20Steel/poster.jpg",
+          "action": "video:https://webtorrent.io/torrents/Tears%20of%20Steel/Tears%20of%20Steel.webm"
+        },
+        {
+          "title": "Cosmos Laundromat",
+          "image": "https://webtorrent.io/torrents/Cosmos%20Laundromat/poster.jpg",
+          "action": "video:https://webtorrent.io/torrents/Cosmos%20Laundromat/Cosmos%20Laundromat.mp4"
+        }
+      ]
+    }
+  ]
+}
