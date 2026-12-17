@@ -121,9 +121,15 @@ class PlayerActivity:ComponentActivity() {
             if(complete==null) { error("Запустите загрузку повторно"); return }
             item=complete
         }
+        val client=if(item.kind=="dav") runCatching { WebDav.client(rmp) }.getOrElse {
+            error("Подключите сервер WebDAV заново"); return
+        } else rmp.net.media
+        val uri=if(torrent!=null && torrent.closed) Uri.fromFile(torrent.file) else Uri.parse(item.url)
+        val local=uri.takeIf { item.kind in setOf("file","offline","torrent") && it.scheme in setOf("content","file") }
+        val allowedLocal=setOfNotNull(local,external).map { it.toString() }.toSet()
         val mediaFactory=DataSource.Factory {
-            if(torrent!=null && !torrent.closed) TorrentDataSource(torrent)
-            else DefaultDataSource(this,OkHttpDataSource.Factory(rmp.net.media).createDataSource())
+            if(torrent!=null && uri.scheme=="torrent") TorrentDataSource(torrent)
+            else ScopedDataSource(DefaultDataSource(this,OkHttpDataSource.Factory(client).createDataSource()),allowedLocal)
         }
         val maxHeight=rmp.value("height").toIntOrNull()?:rmp.profile.height
         val load=DefaultLoadControl.Builder().setBufferDurationsMs(9000,
@@ -137,7 +143,6 @@ class PlayerActivity:ComponentActivity() {
         p.setHandleAudioBecomingNoisy(true)
         p.trackSelectionParameters=p.trackSelectionParameters.buildUpon().setMaxVideoSize(Int.MAX_VALUE,maxHeight)
             .setPreferredAudioLanguage(rmp.value("lang","ru")).setPreferredTextLanguage("ru").build()
-        val uri=if(torrent!=null && torrent.closed) Uri.fromFile(torrent.file) else Uri.parse(item.url)
         val media=MediaItem.Builder().setUri(uri).setMediaMetadata(MediaMetadata.Builder().setTitle(item.title).build())
         val sub=external?:item.subtitle.takeIf { it.isNotBlank() }?.let(Uri::parse)
         if(sub!=null) media.setSubtitleConfigurations(listOf(MediaItem.SubtitleConfiguration.Builder(sub)

@@ -91,6 +91,7 @@ class TorrentEngine(private val app:Rmp) {
         return TorrentStream(h,path,media,files.fileOffset(index),files.fileSize(index),ti.pieceLength()).also {
             active=it
             it.prioritize(0)
+            it.seed=WebSeed.start(app,ti,it)
         }
     }
 
@@ -106,10 +107,25 @@ class TorrentEngine(private val app:Rmp) {
 // Media3 reads only hash-verified pieces. A seek moves the deadline window, including the container tail.
 class TorrentStream(private val handle:TorrentHandle,val file:File,val media:Media,
                     private val offset:Long,val length:Long,private val size:Int) {
+    @Volatile var finished=false
     @Volatile var closed=false
+    @Volatile var seed:Job?=null
     private var last=-1
+    @Synchronized fun needed(first:Int,end:Int,cursor:Int):Int {
+        if(closed || !handle.isValid) return -1
+        if(last in first..end && !handle.havePiece(last)) return last
+        if(!handle.havePiece(end)) return end
+        for(i in cursor..end) if(!handle.havePiece(i)) return i
+        for(i in first until cursor) if(!handle.havePiece(i)) return i
+        return -1
+    }
+    @Synchronized fun submit(index:Int,bytes:ByteArray) {
+        // libtorrent verifies the piece against the torrent's hash before declaring havePiece.
+        if(!closed && handle.isValid && !handle.havePiece(index)) handle.addPiece(index,bytes)
+    }
     fun piece(pos:Long)=((pos+offset)/size).toInt()
     @Synchronized fun prioritize(pos:Long) {
+        if(finished) return
         if(closed || !handle.isValid) throw IOException()
         val current=piece(pos)
         if(current==last) return
@@ -123,11 +139,12 @@ class TorrentStream(private val handle:TorrentHandle,val file:File,val media:Med
         if(closed) throw IOException()
         val state=handle.status()
         val percent=(handle.fileProgress(TorrentHandle.PIECE_GRANULARITY)[media.id.toInt()]*100/length).toInt()
+        if(percent==100 && file.length()==length) finished=true
         return percent to "${state.numSeeds()} сидов · ${state.numPeers()} пиров · ${state.downloadRate()/1024} КБ/с"
     }
-    @Synchronized fun available(pos:Long)=!closed && handle.isValid && handle.havePiece(piece(pos))
+    @Synchronized fun available(pos:Long)=finished || (!closed && handle.isValid && handle.havePiece(piece(pos)))
     fun block(pos:Long)=minOf(size-((offset+pos)%size),length-pos).toInt()
-    @Synchronized fun close() { closed=true; if(handle.isValid) handle.pause() }
+    @Synchronized fun close() { closed=true; seed?.cancel(); if(handle.isValid) handle.pause() }
 }
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class TorrentDataSource(private val stream:TorrentStream):BaseDataSource(false) {

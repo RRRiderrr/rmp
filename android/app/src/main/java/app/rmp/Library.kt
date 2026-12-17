@@ -167,6 +167,11 @@ fun MainActivity.portal(url:String,depth:Int):Unit=page("Портал") {
 }
 
 fun MainActivity.torrentMenu() {
+    if(android.os.Build.VERSION.SDK_INT<28) {
+        feed.note("На этом устройстве BitTorrent недоступен. Для встроенного движка требуется Android 9. Фильмы ниже доступны напрямую.")
+        posters(Premiere.films)
+        return
+    }
     feed.note("BitTorrent передаёт части файлов другим участникам и раскрывает ваш IP. Используйте разрешённые раздачи.")
     feed.row("Ввести magnet-ссылку"){ ask("Magnet","magnet:?xt=urn:btih:…") { torrentConsent(it) } }
     feed.row("Открыть .torrent"){ pick("torrent") }
@@ -176,6 +181,10 @@ fun MainActivity.torrentMenu() {
 }
 
 fun MainActivity.torrentConsent(url:String,local:ByteArray?=null) {
+    if(android.os.Build.VERSION.SDK_INT<28) {
+        toast("Для BitTorrent нужен Android 9 или новее. Доступно прямое воспроизведение.")
+        return
+    }
     AlertDialog.Builder(this).setTitle("Подключиться к BitTorrent?")
         .setMessage("Участники увидят ваш IP. Во время загрузки RMP раздаёт полученные части. VPN каталога на это не влияет.")
         .setPositiveButton("Продолжить"){_,_->page("Выбор файла") {
@@ -193,6 +202,7 @@ fun MainActivity.torrentConsent(url:String,local:ByteArray?=null) {
         } }.setNegativeButton("Отмена",null).show()
 }
 fun MainActivity.enqueue(item:Media) {
+    if(item.kind=="torrent" && android.os.Build.VERSION.SDK_INT<28) { toast("Для BitTorrent нужен Android 9"); return }
     if(TransferService.current!=null) { toast("Сначала приостановите текущую загрузку"); return }
     notifications()
     TransferService.enqueue(this,item)
@@ -201,7 +211,23 @@ fun MainActivity.enqueue(item:Media) {
 fun MainActivity.downloads() {
     val current=TransferService.current
     val stream=rmp.torrents.active
+    val screen=feed
     feed.row("Обновить",TransferService.progress){ redraw() }
+    fun refresh() {
+        screen.view.postDelayed({
+            if(feed===screen && !isDestroyed && !isFinishing) {
+                if(current!=TransferService.current || stream!==rmp.torrents.active) redraw()
+                else {
+                    if(screen.data.first().hint!=TransferService.progress) {
+                        screen.data[0]=screen.data.first().copy(hint=TransferService.progress)
+                        screen.notifyItemChanged(0)
+                    }
+                    refresh()
+                }
+            }
+        },1400)
+    }
+    refresh()
     if(current!=null) {
         if(stream!=null && stream.media==current)
             feed.row("Смотреть во время загрузки",current.title,Tile.PRIMARY){ play(current) }

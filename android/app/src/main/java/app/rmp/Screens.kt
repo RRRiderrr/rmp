@@ -15,6 +15,7 @@ fun MainActivity.section(s:Section) {
             feed.row(hero.title,if(hero in resume) "▶   Продолжить просмотр" else "▶   Смотреть   ·   ${hero.info}",Tile.HERO,hero.image) { detail(hero) }
             feed.heading("Кино от Blender")
             posters(films)
+            feed.row("Канал Blender Studio","Фильмы и съёмки · оригинальная версия"){ studio() }
             feed.heading("Обзор")
             listOf(MOVIES,SERIES,CARTOONS,ANIME,TV,RADIO,LOCAL,DOWNLOADS,RANDOM).forEach { dest->
                 feed.row(dest.label){ go(dest) }
@@ -46,6 +47,11 @@ fun MainActivity.section(s:Section) {
             rmp.secret("folder").takeIf { it.isNotEmpty() }?.let { feed.row("Последняя медиатека"){ library(Uri.parse(it)) } }
         }
         NETWORK-> {
+            if(rmp.value("dav").isNotEmpty()) {
+                feed.row("Медиатека WebDAV"){ dav(rmp.secret("dav")) }
+                feed.row("Забыть сервер"){ rmp.protect("davAuth",""); rmp.protect("dav",""); redraw() }
+            }
+            feed.row("Подключить WebDAV","HTTPS · локальная сеть или интернет"){ configureDav() }
             feed.row("Воспроизвести по ссылке","HTTPS · HLS, DASH, MP4, MKV, аудио"){ enterStream() }
             feed.row("Добавить сетевой плейлист"){ playlist(false) }
             feed.row("Медиапорталы"){ go(PORTALS) }
@@ -72,6 +78,13 @@ fun MainActivity.section(s:Section) {
         }
         SETTINGS->settings()
         MENU->menu(false)
+    }
+}
+
+fun MainActivity.studio()=page("Blender Studio") {
+    load({ Blender(rmp).list() }) { films->
+        if(films.isEmpty()) feed.note("Нет доступных выпусков")
+        posters(films)
     }
 }
 
@@ -110,6 +123,7 @@ fun MainActivity.browse(section:Section,p:Int=1) {
         else->filter
     }
     feed.row("Фильтры и сортировка","Жанр, страна, год, рейтинг"){ filterMenu() }
+    if(p==1 && !tv && filter==Filter()) feed.row("Blender Studio","Все открытые фильмы"){ studio() }
     if(p==1 && !tv && filter==Filter()) posters(Premiere.films.filter { section!=CARTOONS || it.title!="Слёзы стали" })
     fun next()=feed.row("Дальше  ·  ${p+1}"){ page(section.label){ browse(section,p+1) } }
     load({ rmp.catalog.discover(tv,filters,p) },{ error->
@@ -155,6 +169,7 @@ fun MainActivity.search(q:String,ai:Boolean=false):Unit=page(q) {
             (it.title+" "+it.desc).contains(q,true)
         }.distinctBy { it.key }
         posters(local)
+        load({ Blender(rmp).list().filter { it.title.contains(q,true) } },{}) { posters(it) }
         load({ coroutineScope {
             listOf(false,true).map { tv->async { rmp.catalog.discover(tv,filter,search=q) } }.awaitAll().flatten()
         } },{ feed.row("TMDb  ·  VPN",it.explain()){ vpn() } }) { results->
@@ -167,12 +182,33 @@ fun MainActivity.search(q:String,ai:Boolean=false):Unit=page(q) {
 
 fun MainActivity.detail(m:Media)=page(m.title) {
     if(m.image.isNotBlank()) feed.row(m.title,m.info,Tile.HERO,m.image)
-    if(m.url.isNotBlank()) {
+    if(m.kind=="blender" || m.kind=="blenderFile") {
+        val placeholder=feed.itemCount
+        feed.note("Проверяем версии фильма…")
+        load({ SourceManager(listOf(Blender(rmp))).find(m) }) { options->
+            feed.data.removeAt(placeholder)
+            feed.notifyItemRemoved(placeholder)
+            if(options.isEmpty()) feed.note("У студии нет доступных потоков. Повторите позже.")
+            else {
+                val primary=options.first()
+                val actions=mutableListOf(Row("▶   Смотреть",primary.label,Tile.PRIMARY){ play(primary.media) })
+                if(options.size>1) actions.add(Row("Выбрать качество") {
+                    choose(m.title,options.map { it.label }){ index->play(options[index].media) }
+                })
+                val downloads=options.filter { it.media.kind=="blenderFile" }
+                if(downloads.isNotEmpty()) actions.add(Row("Скачать") {
+                    choose("Качество",downloads.map { it.label }) { index->enqueue(downloads[index].media) }
+                })
+                feed.data.addAll(placeholder,actions)
+                feed.notifyItemRangeInserted(placeholder,actions.size)
+            }
+        }
+    } else if(m.url.isNotBlank()) {
         val pos=rmp.position(m)
         feed.row(if(pos>0) "▶   Продолжить с ${pos/60000} мин" else "▶   Смотреть",m.info,Tile.PRIMARY) { play(m) }
         if(pos>0) feed.row("С начала") { rmp.prefs.edit().remove("pos."+m.key).apply(); play(m) }
         if(m in Premiere.films) {
-            feed.row("Выбрать источник","Онлайн или BitTorrent") {
+            if(android.os.Build.VERSION.SDK_INT>=28) feed.row("Выбрать источник","Онлайн или BitTorrent") {
                 load({ SourceManager(listOf(
                     Adapter { listOf(Source("Онлайн · "+it.url.substringAfterLast('.').uppercase(),it)) },
                     Adapter { listOf(Source("BitTorrent · выбор файла",it.copy(url=""))) }

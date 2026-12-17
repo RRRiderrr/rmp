@@ -27,7 +27,7 @@ val Context.rmp get() = applicationContext as Rmp
 class Rmp:Application(),ImageLoaderFactory {
     var queue=listOf<Media>()
     val prefs by lazy { getSharedPreferences("rmp",MODE_PRIVATE) }
-    val net by lazy { NetworkManager(cacheDir) }
+    val net by lazy { NetworkManager(this) }
     val catalog by lazy { Catalog(this) }
     val torrents by lazy { TorrentEngine(this) }
     val recommendedTV get() = (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK)==Configuration.UI_MODE_TYPE_TELEVISION

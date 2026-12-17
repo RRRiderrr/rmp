@@ -1,0 +1,85 @@
+name: RMP Android release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable version matching app/build.gradle (for example 1.0.0)
+        required: true
+        type: string
+      verified:
+        description: Confirm release device tests, provider permissions and release notes
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rmp-android-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && inputs.verified && github.repository == 'RRRiderrr/rmp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: android
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Check stable version and release notes
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[1-9][0-9]*\.[0-9]+\.[0-9]+$ ]]
+          grep -Fq "versionName '$VERSION'" app/build.gradle
+          test -s "notes/$VERSION.md"
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Test, lint and assemble
+        run: ./gradlew --no-daemon testDebugUnitTest testReleaseUnitTest lintDebug lintRelease assembleRelease
+      - name: Sign and verify
+        env:
+          KEY_DATA: ${{ secrets.RMP_KEYSTORE_BASE64 }}
+          KEY_PASS: ${{ secrets.RMP_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/rmp.p12"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEY_DATA" | base64 --decode > "$key"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias rmp --ks-pass env:KEY_PASS --out RMP.apk app/build/outputs/apk/release/app-release-unsigned.apk
+          "$tools/apksigner" verify --verbose --print-certs RMP.apk > "$RUNNER_TEMP/signature.log"
+          grep -Fq 'certificate SHA-256 digest: 71cd94ad743a00f000b93a7da38e8dd94264b6ba4622d00a76ce9541fd7196f1' "$RUNNER_TEMP/signature.log"
+          "$tools/zipalign" -c -P 16 4 RMP.apk
+          "$tools/aapt" dump badging RMP.apk > "$RUNNER_TEMP/package.log"
+          grep -Fq "name='app.rrriderrr.rmp'" "$RUNNER_TEMP/package.log"
+          grep -Fq "versionName='$VERSION'" "$RUNNER_TEMP/package.log"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            unzip -t RMP.apk "lib/$abi/libtorrent4j.so" >/dev/null
+          done
+          sha256sum RMP.apk > RMP.apk.sha256
+      - name: Publish a new Android release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="android-v$VERSION"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then exit 1; fi
+          gh release create "$tag" RMP.apk RMP.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "RMP Android $VERSION — Universal Media Center" --notes-file "notes/$VERSION.md"
+          curl -fLsS --retry 5 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/RMP.apk" -o "$RUNNER_TEMP/remote.apk"
+          cmp RMP.apk "$RUNNER_TEMP/remote.apk"

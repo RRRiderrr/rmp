@@ -40,7 +40,7 @@ class DeviceTest {
             }
         }
     }
-    @Test fun nativeParser() {
+    @Test @androidx.test.filters.SdkSuppress(minSdkVersion=28) fun nativeParser() {
         val info="d6:lengthi48e4:name8:test.mp412:piece lengthi16384e6:pieces20:01234567890123456789e"
         val result=app.torrents.inspect(("d4:info"+info+"e").toByteArray())
         assertEquals(48L,result.second.single().bytes)

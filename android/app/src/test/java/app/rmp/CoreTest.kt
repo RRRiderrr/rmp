@@ -24,6 +24,15 @@ class CoreTest {
         assertFalse(RouteManager.url(Kind.AI,"",false).contains(WORKER))
         assertFalse(RouteManager.url(Kind.CATALOG,"discover/movie",false).contains(WORKER))
     }
+    @Test fun nestedMediaCannotReadLocalFiles() {
+        val selection=setOf("content://picker/subtitle/2")
+        for(bad in listOf("file:///data/local","content://picker/subtitle/3","asset:///isrgrootx1.pem",
+            "http://localhost/","data:text/plain;base64,AAA","udp://127.0.0.1")) {
+            assertFalse(RouteManager.canRead(bad,selection))
+        }
+        assertTrue(RouteManager.canRead(selection.first(),selection))
+        assertTrue(RouteManager.canRead(sample,selection))
+    }
     @Test fun retryPolicy() {
         for(code in listOf(0,408,500,503)) assertTrue(RouteManager.fallback(Route.AUTO,code))
         for(code in listOf(400,401,403,404,429,1027)) assertFalse(RouteManager.fallback(Route.AUTO,code))
@@ -46,6 +55,15 @@ class CoreTest {
         assertTrue(Iptv.channels("#EXTINF:-1,Test\nhttps://localhost/a").isEmpty())
         assertTrue(runCatching { Iptv.channels("#EXTM3U\n#EXT-X-STREAM-INF:CODECS=abc") }.isFailure)
         assertTrue(runCatching { ByteArray(65537).inputStream().limited(65536) }.isFailure)
+    }
+    @Test fun davStaysInFolder() {
+        val root=WebDav.root("https://example.org/my/")
+        fun link(value:String)="<d:response><d:href>$value</d:href></d:response>"
+        val body="""<d:multistatus xmlns:d="DAV:">"""+
+            listOf("/my/movie.mp4","/other/movie.mp4","https://example.org.evil/my/wrong.mp4",
+                "/my/%2e%2e/bad.mp4","/my/test.xml","/my/test%2Fbad.mp4").joinToString("") { link(it) }+"</d:multistatus>"
+        assertEquals("movie.mp4",WebDav.parse(root,body).single().title)
+        assertTrue(runCatching { WebDav.root("https://user:pass@host/") }.isFailure)
     }
     @Test fun epg() {
         val data="""<tv><programme channel="tv1" start="20240101120000 +0100" stop="20240101130000 +0100"><title>News</title></programme></tv>"""

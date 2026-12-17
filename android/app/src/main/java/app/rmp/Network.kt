@@ -46,6 +46,7 @@ object RouteManager {
         return if(b.size==16) (b.first().toInt() and 0xe0)==0x20 else
             !(b[0].toInt()==100 && (b[1].toInt() and 0xc0)==64 || b[0].toInt()==0)
     }
+    fun canRead(value:String,selected:Set<String>)=value in selected || value.startsWith("https://",true)
     fun fallback(mode:Route, code:Int)=mode==Route.AUTO && (code==0 || code==408 || code in 500..599)
 }
 
@@ -87,11 +88,24 @@ suspend fun <T> Call.read(block:(Response)->T):T = suspendCancellableCoroutine {
     })
 }
 
-class NetworkManager(cacheDir:File) {
-    val media = OkHttpClient.Builder().dns(object:Dns {
+class NetworkManager(context:android.content.Context) {
+    private val cacheDir=context.cacheDir
+    val media = OkHttpClient.Builder().apply {
+        // Android 6 and 7.0 predate ISRG Root X1. Keep hostname and certificate-chain validation.
+        if(android.os.Build.VERSION.SDK_INT<25) {
+            val ca=context.assets.open("isrgrootx1.pem").use {
+                java.security.cert.CertificateFactory.getInstance("X.509").generateCertificate(it)
+                    as java.security.cert.X509Certificate
+            }
+            check(ca.encoded.sha256()=="96bcec06264976f37460779acf28c5a7cfe8a3c0aae11a8ffcee05c0bddf08c6")
+            val roots=okhttp3.tls.HandshakeCertificates.Builder().addPlatformTrustedCertificates()
+                .addTrustedCertificate(ca).build()
+            sslSocketFactory(roots.sslSocketFactory(),roots.trustManager)
+        }
+    }.dns(object:Dns {
         override fun lookup(hostname:String)=Dns.SYSTEM.lookup(hostname).filter(RouteManager::external).ifEmpty { throw UnknownHostException() }
     }).addNetworkInterceptor { chain ->
-        requireNotNull(RouteManager.publicUrl(chain.request().url.toString()))
+        if(RouteManager.publicUrl(chain.request().url.toString())==null) throw IOException("Unsafe media target")
         chain.proceed(chain.request())
     }.followSslRedirects(false).connectTimeout(7,TimeUnit.SECONDS)
         .readTimeout(16,TimeUnit.SECONDS).retryOnConnectionFailure(false).build()
@@ -101,8 +115,8 @@ class NetworkManager(cacheDir:File) {
         .followRedirects(false).build()
     val images = media.newBuilder().apply { networkInterceptors().clear() }.addNetworkInterceptor { chain ->
         val u=chain.request().url
-        require(RouteManager.publicUrl(u.toString())!=null ||
-            (u.isHttps && u.host==WORKER && u.encodedPath.startsWith("/image/t/p/")))
+        if(RouteManager.publicUrl(u.toString())==null &&
+            !(u.isHttps && u.host==WORKER && u.encodedPath.startsWith("/image/t/p/"))) throw IOException("Unsafe image target")
         chain.proceed(chain.request())
     }.cache(Cache(File(cacheDir,"posters"),24L*1024*1024)).build()
     @Volatile var state="Нет запросов"
@@ -110,6 +124,7 @@ class NetworkManager(cacheDir:File) {
     @Volatile var catalogProxy=false
     private val blocked=mutableMapOf<String,Long>()
     private val cache=linkedMapOf<String,Pair<Long,String>>()
+    private val rejected=mutableMapOf<String,Long>()
     private val locks=Array(12) { kotlinx.coroutines.sync.Mutex() }
     private val lastRequest=java.util.concurrent.atomic.AtomicLong()
 
@@ -129,6 +144,7 @@ class NetworkManager(cacheDir:File) {
         try {
             val now=System.currentTimeMillis()
             if(!refresh) synchronized(cache) { cache[id]?.takeIf { it.first>now }?.let { return it.second } }
+            if(!refresh && synchronized(rejected){ (rejected[id]?:0)>now }) throw HttpFailure(401)
             val controlled=kind==Kind.CATALOG || kind==Kind.AI
             val via=kind==Kind.HEALTH || kind==Kind.RESOLVER || controlled &&
                 (mode==Route.ON || (mode==Route.AUTO && key.isBlank()))
@@ -160,6 +176,10 @@ class NetworkManager(cacheDir:File) {
                     val result=(if(controlled || proxy) api else direct).newCall(request.build()).read { response ->
                         val data=response.body!!.byteStream().limited(4_000_000).decodeToString()
                         if(!response.isSuccessful) {
+                            if(response.code==401 && proxy && key.isBlank()) synchronized(rejected) {
+                                if(rejected.size>=64) rejected.clear()
+                                rejected[id]=System.currentTimeMillis()+180000
+                            }
                             val code=if(response.code==429 || response.code==1015 ||
                                 data.contains("error 1027",true) || data.contains("error code: 1027",true)) 429 else response.code
                             if(code==429) synchronized(blocked) {

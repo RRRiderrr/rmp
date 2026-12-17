@@ -90,10 +90,10 @@ class TransferService:Service() {
             val (percent,stats)=stream.stats()
             rmp.torrents.status=stats
             report("$percent% · $stats",percent)
-            if(percent>=100) break
+            if(stream.finished) break
             delay(1200)
         }
-        return media.copy(url=UriFile(stream.file),kind="offline",id="",torrent="")
+        return media.copy(url=localUri(stream.file),kind="offline",id="",torrent="")
     }
     private suspend fun download(media:Media):Media {
         val target=downloadFile(media)
@@ -108,7 +108,7 @@ class TransferService:Service() {
             if(append) require(response.header("Content-Range")?.startsWith("bytes $offset-")==true)
             val body=response.body!!
             val size=body.contentLength()
-            require(size>0 && size+32_000_000<filesDir.usableSpace && !body.contentType().toString().contains("text"))
+            require(size>0 && size<filesDir.usableSpace-32_000_000 && !body.contentType().toString().contains("text"))
             var written=0L
             var next=0L
             val total=size+if(append) offset else 0
@@ -131,9 +131,9 @@ class TransferService:Service() {
             }
         }
         if(!partial.renameTo(target)) throw IOException()
-        return media.copy(url=UriFile(target),kind="offline",subtitle="",torrent="")
+        return media.copy(url=localUri(target),kind="offline",subtitle="",torrent="")
     }
-    private fun UriFile(f:File)=android.net.Uri.fromFile(f).toString()
+    private fun localUri(f:File)=android.net.Uri.fromFile(f).toString()
     override fun onTimeout(startId:Int,fgsType:Int) { stopSelf() }
     override fun onDestroy() {
         scope.cancel()
